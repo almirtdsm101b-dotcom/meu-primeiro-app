@@ -44,10 +44,14 @@ jobs:
       - name: Compilar APK
         run: |
           SDK="$HOME/.buildozer/android/platform/android-sdk"
-          if ! buildozer -v android debug; then
-            yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" --licenses
-            buildozer -v android debug
-          fi
+          # 1a passada: so baixa o SDK (pode terminar em erro)
+          buildozer -v android debug || true
+          # instala versoes estaveis
+          yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" \
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" --licenses || true
+          # 2a passada: compila sem buscar versao de teste
+          APP_ANDROID_SKIP_UPDATE=True buildozer -v android debug
 
       - name: Assinar APK com keystore fixa
         env:
