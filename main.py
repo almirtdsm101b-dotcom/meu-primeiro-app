@@ -1,6 +1,7 @@
 """Controle de Frete"""
 import json
 import os
+from datetime import date
 
 from kivy.app import App
 from kivy.core.window import Window
@@ -65,6 +66,10 @@ class ControleFreteApp(App):
         tipos.add_widget(self.btn_carr)
         tipos.add_widget(self.btn_vazio)
         card.add_widget(tipos)
+        self.input_data_carga = self._campo(
+            card, "Data do carregamento", "dd/mm", filtro_data)
+        self.input_data_descarga = self._campo(
+            card, "Data da descarga", "dd/mm", filtro_data)
         self.input_km_ini = self._campo(card, "KM Início", "0", "float")
         self.input_km_fim = self._campo(card, "KM Fim", "0", "float")
         self.input_fat = self._campo(card, "Faturamento (R$)", "0,00", "float")
@@ -73,11 +78,28 @@ class ControleFreteApp(App):
         card.add_widget(self._botao("Salvar Viagem", self.salvar_viagem))
 
         card = self._card(tela, "ABASTECIMENTO DE DIESEL")
+        self.input_data_diesel = self._campo(
+            card, "Data do abastecimento", "dd/mm", filtro_data)
+        self.input_posto = self._campo(card, "Nome do posto", "Posto")
+        self.btn_completo = ToggleButton(
+            text="Tanque completo? NÃO", size_hint_y=None, height=dp(42))
+        self.btn_completo.bind(state=rotulo_completo)
+        card.add_widget(self.btn_completo)
         self.input_diesel = self._campo(card, "Litros Abastecidos",
                                         "Ex: 450,5", "float")
         card.add_widget(self._botao("Adicionar Diesel", self.salvar_diesel))
 
         self.card_historico = self._card(tela, "HISTÓRICO DE LANÇAMENTOS")
+        self.aba = "viagens"
+        abas = BoxLayout(spacing=dp(8), size_hint_y=None, height=dp(46))
+        abas.add_widget(self._botao(
+            "Viagens", lambda: self.trocar_aba("viagens")))
+        abas.add_widget(self._botao(
+            "Abastecimentos", lambda: self.trocar_aba("diesel"),
+            (0.700, 0.450, 0.050, 1)))
+        self.card_historico.add_widget(abas)
+        self.lbl_aba = self._criar_rotulo("")
+        self.card_historico.add_widget(self.lbl_aba)
         self.box_historico = self._coluna(spacing=dp(8))
         self.card_historico.add_widget(self.box_historico)
         self.card_historico.add_widget(self._botao(
@@ -222,14 +244,22 @@ class ControleFreteApp(App):
         if fim < ini:
             self.lbl_aviso.text = "KM Fim menor que KM Início."
             return
+        carga = ler_data(self.input_data_carga.text, self.mes_atual)
+        descarga = ler_data(self.input_data_descarga.text, self.mes_atual)
+        if carga is None or descarga is None:
+            self.lbl_aviso.text = "Data inválida. Use dd/mm."
+            return
+        self.aba = "viagens"
         self.dados[self.mes_atual]["viagens"].append({
+            "data_carga": carga, "data_descarga": descarga,
             "rota": rota,
             "tipo": "vazio" if self.btn_vazio.state == "down"
                     else "carregado",
             "km_inicio": ini, "km_fim": fim,
             "faturamento": ler_numero(self.input_fat.text) or 0.0})
         for c in (self.input_rota, self.input_km_ini, self.input_km_fim,
-                  self.input_fat):
+                  self.input_fat, self.input_data_carga,
+                  self.input_data_descarga):
             c.text = ""
         self.lbl_aviso.text = ""
         self.atualizar_tudo()
@@ -239,8 +269,19 @@ class ControleFreteApp(App):
         if litros is None or litros <= 0:
             self.lbl_aviso.text = "Informe os litros de diesel."
             return
-        self.dados[self.mes_atual]["diesel"].append({"litros": litros})
+        data = ler_data(self.input_data_diesel.text, self.mes_atual)
+        if data is None:
+            self.lbl_aviso.text = "Data inválida. Use dd/mm."
+            return
+        self.aba = "diesel"
+        self.dados[self.mes_atual]["diesel"].append({
+            "litros": litros, "data": data,
+            "posto": self.input_posto.text.strip(),
+            "completo": self.btn_completo.state == "down"})
         self.input_diesel.text = ""
+        self.input_data_diesel.text = ""
+        self.input_posto.text = ""
+        self.btn_completo.state = "normal"
         self.lbl_aviso.text = ""
         self.atualizar_tudo()
 
@@ -256,6 +297,10 @@ class ControleFreteApp(App):
             self.card_avancado.remove_widget(self.corpo)
         sinal = "-" if self.avancado_aberto else "+"
         self.btn_avancado.text = f"[{sinal}] Cálculo Avançado de Desempenho"
+
+    def trocar_aba(self, aba):
+        self.aba = aba
+        self._construir_historico(self.dados[self.mes_atual])
 
     # ---------- Cálculos ----------
     def _calcular_metricas_mes(self, mes):
@@ -380,6 +425,111 @@ def botao(texto, cor, acao):
     return b
 
 
+def filtro_data(texto, from_undo):
+    return "".join(c for c in texto if c in "0123456789/")
+
+
+def ler_data(texto, mes_atual):
+    """Aceita 5/12, 0512 ou 05/12/2026. Vazio é permitido."""
+    t = (texto or "").strip()
+    if not t:
+        return ""
+    if "/" in t:
+        partes = t.split("/")
+    else:
+        partes = [t[:2], t[2:4], t[4:]] if len(t) in (4, 6, 8) else []
+    partes = [x for x in partes if x]
+    try:
+        dia, mes = int(partes[0]), int(partes[1])
+        if len(partes) > 2:
+            ano = int(partes[2])
+        else:
+            ano = int(mes_atual.split()[-1])
+            # ex.: carregou em dezembro e lançou em janeiro
+            if mes == 12 and mes_atual.startswith("Janeiro"):
+                ano -= 1
+        if ano < 100:
+            ano += 2000
+        return date(ano, mes, dia).strftime("%d/%m/%Y")
+    except (ValueError, IndexError):
+        return None
+
+
+def rotulo_completo(botao_, estado):
+    botao_.text = "Tanque completo? " + ("SIM" if estado == "down" else "NÃO")
+
+
+def criar_pdf(linhas):
+    """PDF simples (A4) a partir de uma lista de (texto, negrito)."""
+    paginas = [linhas[i:i + 50] for i in range(0, len(linhas), 50)]
+    objetos = ["<< /Type /Catalog /Pages 2 0 R >>", ""]
+    for fonte in ("Helvetica", "Helvetica-Bold"):
+        objetos.append(f"<< /Type /Font /Subtype /Type1 /BaseFont /{fonte} "
+                       "/Encoding /WinAnsiEncoding >>")
+    filhos = []
+    for pagina in paginas:
+        cmds = []
+        for n, (texto, negrito) in enumerate(pagina):
+            for antes in ("\\", "(", ")"):
+                texto = texto.replace(antes, "\\" + antes)
+            fonte = "F2 12" if negrito else "F1 11"
+            cmds.append(f"BT /{fonte} Tf 40 {800 - n * 15} Td "
+                        f"({texto}) Tj ET")
+        corpo = "\n".join(cmds).encode("cp1252", "replace").decode("cp1252")
+        num = len(objetos) + 1
+        filhos.append(f"{num} 0 R")
+        objetos.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+                       "/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> "
+                       f"/Contents {num + 1} 0 R >>")
+        objetos.append(f"<< /Length {len(corpo)} >>\nstream\n{corpo}"
+                       "\nendstream")
+    objetos[1] = (f"<< /Type /Pages /Kids [{' '.join(filhos)}] "
+                  f"/Count {len(filhos)} >>")
+    pdf = bytearray(b"%PDF-1.4\n")
+    posicoes = []
+    for n, obj in enumerate(objetos, 1):
+        posicoes.append(len(pdf))
+        pdf += f"{n} 0 obj\n{obj}\nendobj\n".encode("cp1252", "replace")
+    inicio = len(pdf)
+    pdf += f"xref\n0 {len(objetos) + 1}\n0000000000 65535 f \n".encode()
+    for pos in posicoes:
+        pdf += f"{pos:010d} 00000 n \n".encode()
+    pdf += (f"trailer\n<< /Size {len(objetos) + 1} /Root 1 0 R >>\n"
+            f"startxref\n{inicio}\n%%EOF").encode()
+    return bytes(pdf)
+
+
+def linhas_relatorio(mes_nome, dados, m):
+    total = m["km_total"]
+    p_carr = m["km_carr"] / total * 100 if total else 0.0
+    p_vazio = 100 - p_carr if total else 0.0
+    linhas = [
+        (f"Controle de Frete - {mes_nome}", True), ("", False),
+        ("RESUMO DO MÊS", True),
+        (f"Total faturado: R$ {dinheiro(m['fat_total'])}", False),
+        (f"KM total: {km(total)} km", False),
+        (f"KM carregado: {km(m['km_carr'])} km "
+         f"({dinheiro(p_carr, 1)}%)", False),
+        (f"KM vazio: {km(m['km_vazio'])} km "
+         f"({dinheiro(p_vazio, 1)}%)", False),
+        (f"Diesel abastecido: {dinheiro(m['total_litros'])} L", False),
+        (f"Média: {dinheiro(m['media_real'])} km/l", False),
+        ("", False), (f"VIAGENS ({len(dados['viagens'])})", True)]
+    for n, v in enumerate(dados["viagens"], 1):
+        dist = max(0.0, float(v.get("km_fim", 0))
+                   - float(v.get("km_inicio", 0)))
+        linhas += [
+            (f"{n}. {v.get('rota', '')[:75]}", True),
+            (f"Carga: {v.get('data_carga') or '-'}    "
+             f"Descarga: {v.get('data_descarga') or '-'}    "
+             f"{v.get('tipo', '')}", False),
+            (f"KM {km(v.get('km_inicio', 0))} a {km(v.get('km_fim', 0))} "
+             f"= {km(dist)} km    Valor: R$ "
+             f"{dinheiro(float(v.get('faturamento', 0)))}", False),
+            ("", False)]
+    return linhas
+
+
 def iniciar(Base):
     principal = sys.modules[Base.__module__]
     principal._parse_numero = ler_numero
@@ -399,6 +549,7 @@ def iniciar(Base):
             rolagem.add_widget(self.box_historico)
             card.add_widget(rolagem, index=posicao)
 
+            card.add_widget(botao("Gerar PDF do mês", AZUL, self.gerar_pdf))
             card.add_widget(botao("Copiar backup", CINZA, self.copiar_backup))
             card.add_widget(botao("Restaurar backup copiado", CINZA,
                                   self.pedir_restauracao))
@@ -433,39 +584,52 @@ def iniciar(Base):
             self.box_historico.add_widget(linha)
 
         def _construir_historico(self, mes_data):
-            if not mes_data["viagens"] and not mes_data["diesel"]:
-                return super()._construir_historico(mes_data)
+            viagens, diesel = mes_data["viagens"], mes_data["diesel"]
+            vendo = "viagens" if self.aba == "viagens" else "abastecimentos"
+            total = len(viagens if self.aba == "viagens" else diesel)
+            self.lbl_aba.text = f"Mostrando: {vendo} ({total})"
             self.box_historico.clear_widgets()
-            for i, v in enumerate(mes_data["viagens"]):
-                dist = max(0.0, float(v.get("km_fim", 0))
-                           - float(v.get("km_inicio", 0)))
-                self._linha(
-                    f"{v.get('rota', '')}\n{v.get('tipo', '')} | {km(dist)} km"
-                    f"\nR$ {dinheiro(float(v.get('faturamento', 0)))}",
-                    (0.560, 0.820, 0.980, 1),
-                    lambda i=i: self.iniciar_edicao(i),
-                    lambda i=i: self.excluir_item("viagens", i))
-            for i, d in enumerate(mes_data["diesel"]):
-                self._linha(
-                    f"Diesel: {dinheiro(float(d.get('litros', 0)))} L",
-                    (0.961, 0.620, 0.043, 1),
-                    lambda i=i: self.editar_diesel(i),
-                    lambda i=i: self.excluir_item("diesel", i))
+            if not total:
+                return super()._construir_historico(mes_data)
+            if self.aba == "viagens":
+                for i, v in enumerate(viagens):
+                    dist = max(0.0, float(v.get("km_fim", 0))
+                               - float(v.get("km_inicio", 0)))
+                    self._linha(
+                        f"{v.get('rota', '')}\n"
+                        f"Carga: {v.get('data_carga') or '-'}  "
+                        f"Descarga: {v.get('data_descarga') or '-'}\n"
+                        f"{v.get('tipo', '')} | {km(dist)} km | "
+                        f"R$ {dinheiro(float(v.get('faturamento', 0)))}",
+                        (0.560, 0.820, 0.980, 1),
+                        lambda i=i: self.iniciar_edicao(i),
+                        lambda i=i: self.excluir_item("viagens", i))
+            else:
+                for i, d in enumerate(diesel):
+                    cheio = {True: "Completo", False: "Parcial"}.get(
+                        d.get("completo"), "-")
+                    self._linha(
+                        f"{d.get('data') or '-'}  {d.get('posto', '')}\n"
+                        f"{dinheiro(float(d.get('litros', 0)))} L | {cheio}",
+                        (0.961, 0.620, 0.043, 1),
+                        lambda i=i: self.editar_diesel(i),
+                        lambda i=i: self.excluir_item("diesel", i))
 
         # ---------- Tela de editar ----------
-        def _tela_editar(self, titulo, campos, ao_salvar):
-            caixa = BoxLayout(orientation="vertical", spacing=dp(5),
-                              padding=dp(10))
+        def _tela_editar(self, titulo, campos, ao_salvar, extra=None):
+            caixa = self._coluna(spacing=dp(5), padding=dp(10))
+            rolagem = ScrollView(do_scroll_x=False)
+            rolagem.add_widget(caixa)
             entradas = []
-            for rotulo, valor, numerico in campos:
+            for rotulo, valor, filtro in campos:
                 caixa.add_widget(self._criar_rotulo(rotulo))
-                c = self._criar_input("", "float" if numerico else None)
+                c = self._criar_input("", filtro)
                 c.text = valor
                 caixa.add_widget(c)
                 entradas.append(c)
             aviso = self._criar_rotulo("")
             caixa.add_widget(aviso)
-            tela = Popup(title=titulo, content=caixa, size_hint=(0.94, 0.94),
+            tela = Popup(title=titulo, content=rolagem, size_hint=(0.94, 0.94),
                          auto_dismiss=False)
 
             def fechar(*_):
@@ -482,17 +646,20 @@ def iniciar(Base):
                 fechar()
                 self.atualizar_tudo()
 
+            if extra:
+                caixa.add_widget(extra)
             caixa.add_widget(botao("Salvar alteração", AZUL, salvar))
             caixa.add_widget(botao("Cancelar", CINZA, fechar))
-            caixa.add_widget(BoxLayout())
             tela.open()
 
         def iniciar_edicao(self, idx):
             v = self.dados[self.mes_atual]["viagens"][idx]
             antes = [v.get("rota", ""), km(v.get("km_inicio", 0)),
                      km(v.get("km_fim", 0)),
-                     dinheiro(float(v.get("faturamento", 0)))]
-            chaves = ["rota", "km_inicio", "km_fim", "faturamento"]
+                     dinheiro(float(v.get("faturamento", 0))),
+                     v.get("data_carga", ""), v.get("data_descarga", "")]
+            chaves = ["rota", "km_inicio", "km_fim", "faturamento",
+                      "data_carga", "data_descarga"]
 
             def salvar(novos):
                 item = dict(v)
@@ -500,31 +667,83 @@ def iniciar(Base):
                 for chave, velho, novo in zip(chaves, antes, novos):
                     if novo == velho:
                         continue
-                    valor = novo if chave == "rota" else ler_numero(novo)
-                    if valor is None or valor == "":
+                    if chave.startswith("data_"):
+                        valor = ler_data(novo, self.mes_atual)
+                    elif chave == "rota":
+                        valor = novo or None
+                    else:
+                        valor = ler_numero(novo)
+                    if valor is None:
                         return "Confira os campos."
                     item[chave] = valor
                 if item["km_fim"] < item["km_inicio"]:
                     return "KM Fim menor que KM Início."
                 v.update(item)
 
-            rotulos = ["Rota", "KM Início", "KM Fim", "Faturamento (R$)"]
-            campos = [(r, a, i > 0)
-                      for i, (r, a) in enumerate(zip(rotulos, antes))]
+            rotulos = ["Rota", "KM Início", "KM Fim", "Faturamento (R$)",
+                       "Data do carregamento", "Data da descarga"]
+            filtros = [None, "float", "float", "float",
+                       filtro_data, filtro_data]
+            campos = list(zip(rotulos, antes, filtros))
             # tipo (carregado/vazio) se troca excluindo e lançando de novo
             self._tela_editar("Editar viagem", campos, salvar)
 
         def editar_diesel(self, idx):
             d = self.dados[self.mes_atual]["diesel"][idx]
+            cheio = ToggleButton(size_hint_y=None, height=dp(42))
+            cheio.bind(state=rotulo_completo)
+            cheio.state = "down" if d.get("completo") else "normal"
+            rotulo_completo(cheio, cheio.state)
 
             def salvar(novos):
                 litros = ler_numero(novos[0])
+                data = ler_data(novos[1], self.mes_atual)
                 if litros is None or litros <= 0:
                     return "Informe os litros."
-                d["litros"] = litros
+                if data is None:
+                    return "Data inválida. Use dd/mm."
+                d.update(litros=litros, data=data, posto=novos[2],
+                         completo=cheio.state == "down")
 
             self._tela_editar("Editar abastecimento", [
-                ("Litros", dinheiro(float(d.get("litros", 0))), True)], salvar)
+                ("Litros", dinheiro(float(d.get("litros", 0))), "float"),
+                ("Data", d.get("data", ""), filtro_data),
+                ("Posto", d.get("posto", ""), None)], salvar, cheio)
+
+        # ---------- PDF ----------
+        def gerar_pdf(self):
+            mes = self.dados[self.mes_atual]
+            pdf = criar_pdf(linhas_relatorio(
+                self.mes_atual, mes, self._calcular_metricas_mes(mes)))
+            nome = "frete_" + self.mes_atual.replace(" / ", "_") + ".pdf"
+            try:
+                if platform == "android":
+                    self._pdf_downloads(nome, pdf)
+                    onde = "na pasta Downloads"
+                else:
+                    caminho = os.path.join(self.user_data_dir, nome)
+                    with open(caminho, "wb") as arq:
+                        arq.write(pdf)
+                    onde = "em " + caminho
+                self._avisar(f"PDF salvo {onde}:\n{nome}", titulo="Relatório")
+            except Exception as e:
+                self._avisar(f"Não consegui gerar o PDF:\n{e}",
+                             titulo="Relatório")
+
+        def _pdf_downloads(self, nome, pdf):
+            from jnius import autoclass
+            if autoclass("android.os.Build$VERSION").SDK_INT < 29:
+                raise RuntimeError("Precisa de Android 10 ou mais novo")
+            resolver = autoclass(
+                "org.kivy.android.PythonActivity").mActivity.getContentResolver()
+            valores = autoclass("android.content.ContentValues")()
+            valores.put("_display_name", nome)
+            valores.put("mime_type", "application/pdf")
+            downloads = autoclass("android.provider.MediaStore$Downloads")
+            uri = resolver.insert(downloads.EXTERNAL_CONTENT_URI, valores)
+            pfd = resolver.openFileDescriptor(uri, "w")
+            with os.fdopen(pfd.detachFd(), "wb") as destino:
+                destino.write(pdf)
 
         # ---------- Backup ----------
         def _carregar_dados(self):
@@ -583,13 +802,13 @@ def iniciar(Base):
                 Clipboard.copy(arq.read())
             self._avisar("Backup copiado. Cole no seu WhatsApp.")
 
-        def _avisar(self, texto, acao=None):
+        def _avisar(self, texto, acao=None, titulo="Backup"):
             caixa = BoxLayout(orientation="vertical", spacing=dp(10),
                               padding=dp(12))
             lbl = Label(text=texto, halign="center", valign="middle")
             lbl.bind(size=lbl.setter("text_size"))
             caixa.add_widget(lbl)
-            tela = Popup(title="Backup", content=caixa, size_hint=(0.9, 0.5))
+            tela = Popup(title=titulo, content=caixa, size_hint=(0.9, 0.5))
 
             def confirmar():
                 tela.dismiss()
