@@ -43,7 +43,11 @@ jobs:
 
       - name: Compilar APK
         run: |
-          buildozer -v android debug
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+          if ! buildozer -v android debug; then
+            yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" --licenses
+            buildozer -v android debug
+          fi
 
       - name: Assinar APK com keystore fixa
         env:
