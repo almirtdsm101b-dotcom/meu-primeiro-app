@@ -32,7 +32,8 @@ class ControleFreteApp(App):
         Window.softinput_mode = "pan"
         self.mes_atual = "Novembro / 2026"
         self.media_pedida = 2.0
-        self.dados = {m: {"viagens": [], "diesel": []} for m in MESES}
+        self.dados = {m: {"viagens": [], "diesel": [], "bordo": []}
+                      for m in MESES}
         self._inputs = []
         self._carregar_dados()
 
@@ -46,9 +47,9 @@ class ControleFreteApp(App):
 
         abas = BoxLayout(spacing=dp(3), size_hint_y=None, height=dp(44))
         self.paginas, self.botoes_aba = {}, {}
-        for nome in ("Início", "Viagens", "Diesel", "Avançado", "Mais"):
+        for nome in ("Início", "Viagens", "Diesel", "Bordo", "Avanç.", "Mais"):
             b = self._botao(nome, lambda n=nome: self.trocar_aba(n))
-            b.font_size = sp(12)
+            b.font_size = sp(11)
             abas.add_widget(b)
             self.botoes_aba[nome] = b
             coluna = self._coluna(spacing=dp(12))
@@ -102,6 +103,25 @@ class ControleFreteApp(App):
                                         "Ex: 450,5", "float")
         card.add_widget(self._botao("Adicionar Diesel", self.salvar_diesel))
 
+        bordo = self.paginas["Bordo"][1]
+        card = self._card(bordo, "COMPUTADOR DE BORDO - DIA")
+        self.input_data_bordo = self._campo(
+            card, "Data (vazio = hoje)", "hoje", filtro_data)
+        self.input_km_bordo = self._campo(
+            card, "KM rodados no dia", "0", "float")
+        self.input_litros_bordo = self._campo(
+            card, "Litros gastos no dia", "0,0", "float")
+        card.add_widget(self._botao("Salvar dia", self.salvar_bordo))
+
+        card = self._card(bordo, "BORDO x BOMBA NO MÊS")
+        self.lbls_bordo = [self._linha_resumo(card, nome) for nome in (
+            "KM no bordo:", "Litros no bordo:", "Média do bordo:",
+            "KM nas viagens:", "Litros na bomba:", "Média na bomba:",
+            "Bomba - bordo:")]
+        card = self._card(bordo, "DIAS LANÇADOS")
+        self.box_bordo = self._coluna(spacing=dp(8))
+        card.add_widget(self.box_bordo)
+
         card = self._card(self.paginas["Viagens"][1], "VIAGENS LANÇADAS")
         self.box_viagens = self._coluna(spacing=dp(8))
         card.add_widget(self.box_viagens)
@@ -112,7 +132,7 @@ class ControleFreteApp(App):
         self.card_mais = self._card(self.paginas["Mais"][1],
                                     "RELATÓRIO E BACKUP")
 
-        self.corpo = self._card(self.paginas["Avançado"][1],
+        self.corpo = self._card(self.paginas["Avanç."][1],
                                 "CÁLCULO AVANÇADO DE DESEMPENHO")
         self.input_media_pedida = self._campo(
             self.corpo, "Média Pedida (Base)", "2,0", "float")
@@ -206,7 +226,8 @@ class ControleFreteApp(App):
                 item = c.get("meses", {}).get(mes, {})
                 self.dados[mes] = {
                     "viagens": list(item.get("viagens", [])),
-                    "diesel": list(item.get("diesel", []))}
+                    "diesel": list(item.get("diesel", [])),
+                    "bordo": list(item.get("bordo", []))}
         except FileNotFoundError:
             pass
         except Exception as e:
@@ -299,6 +320,45 @@ class ControleFreteApp(App):
             b.background_color = (VERDE if n == nome
                                   else (0.200, 0.255, 0.333, 1))
 
+    # ---------- Computador de bordo ----------
+    def salvar_bordo(self):
+        data = ler_data(self.input_data_bordo.text, self.mes_atual)
+        if data == "":
+            data = date.today().strftime("%d/%m/%Y")
+        dist = ler_numero(self.input_km_bordo.text)
+        litros = ler_numero(self.input_litros_bordo.text)
+        if not data:
+            self.lbl_aviso.text = "Informe a data. Use dd/mm."
+            return
+        if dist is None or dist < 0 or litros is None or litros <= 0:
+            self.lbl_aviso.text = "Informe os KM e os litros do dia."
+            return
+        self.dados[self.mes_atual]["bordo"].append(
+            {"data": data, "km": dist, "litros": litros})
+        self.input_data_bordo.text = ""
+        self.input_km_bordo.text = ""
+        self.input_litros_bordo.text = ""
+        self.lbl_aviso.text = ""
+        self.atualizar_tudo()
+
+    def _resumo_bordo(self, mes, m):
+        dist = sum(float(d["km"]) for d in mes["bordo"])
+        litros = sum(float(d["litros"]) for d in mes["bordo"])
+        media = dist / litros if litros else 0.0
+        bomba = m["total_litros"]
+        dif = "-"
+        if litros and bomba:
+            sobra = bomba - litros
+            dif = (f"{'+' if sobra > 0 else ''}{dinheiro(sobra, 1)} L "
+                   f"({'+' if sobra > 0 else ''}"
+                   f"{dinheiro(sobra / litros * 100, 1)}%)")
+        textos = [f"{km(dist)} km", f"{dinheiro(litros, 1)} L",
+                  f"{dinheiro(media)} KM/L", f"{km(m['km_total'])} km",
+                  f"{dinheiro(bomba, 1)} L",
+                  f"{dinheiro(m['media_real'])} KM/L", dif]
+        for lbl, texto in zip(self.lbls_bordo, textos):
+            lbl.text = texto
+
     # ---------- Cálculos ----------
     def _calcular_metricas_mes(self, mes):
         fat = carr = vazio = 0.0
@@ -339,6 +399,7 @@ class ControleFreteApp(App):
             lbl.text = texto
         self._construir_historico(mes)
         self._sugerir_km()
+        self._resumo_bordo(mes, m)
         self._salvar_dados()
 
     def _sugerir_km(self):
@@ -357,7 +418,8 @@ class ControleFreteApp(App):
 
     def _construir_historico(self, mes):
         for caixa, chave in ((self.box_viagens, "viagens"),
-                             (self.box_diesel, "diesel")):
+                             (self.box_diesel, "diesel"),
+                             (self.box_bordo, "bordo")):
             caixa.clear_widgets()
             if not mes[chave]:
                 caixa.add_widget(self._texto(
@@ -605,6 +667,32 @@ def iniciar(Base):
                     lambda i=i: self.editar_diesel(i),
                     lambda i=i: self.excluir_item("diesel", i))
 
+            for i, d in enumerate(mes_data["bordo"]):
+                self._linha(
+                    self.box_bordo,
+                    f"{d.get('data', '-')}\n{km(d['km'])} km | "
+                    f"{dinheiro(float(d['litros']), 1)} L | "
+                    f"{dinheiro(float(d['km']) / float(d['litros']))} KM/L",
+                    (0.700, 0.900, 0.700, 1),
+                    lambda i=i: self.editar_bordo(i),
+                    lambda i=i: self.excluir_item("bordo", i))
+
+        def editar_bordo(self, idx):
+            d = self.dados[self.mes_atual]["bordo"][idx]
+
+            def salvar(novos):
+                data = ler_data(novos[0], self.mes_atual)
+                dist = ler_numero(novos[1])
+                litros = ler_numero(novos[2])
+                if not data or dist is None or litros is None or litros <= 0:
+                    return "Confira os campos."
+                d.update(data=data, km=dist, litros=litros)
+
+            self._tela_editar("Editar dia", [
+                ("Data", d.get("data", ""), filtro_data),
+                ("KM rodados", km(d["km"]), "float"),
+                ("Litros", dinheiro(float(d["litros"]), 1), "float")], salvar)
+
         # ---------- Tela de editar ----------
         def _tela_editar(self, titulo, campos, ao_salvar, extra=None):
             caixa = self._coluna(spacing=dp(5), padding=dp(10))
@@ -756,7 +844,7 @@ def iniciar(Base):
 
         def _salvar_dados(self):
             super()._salvar_dados()
-            tem_dados = any(m["viagens"] or m["diesel"]
+            tem_dados = any(m["viagens"] or m["diesel"] or m.get("bordo")
                             for m in self.dados.values())
             if platform != "android" or not tem_dados:
                 return
