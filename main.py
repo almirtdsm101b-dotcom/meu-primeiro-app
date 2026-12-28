@@ -32,22 +32,36 @@ class ControleFreteApp(App):
         Window.softinput_mode = "pan"
         self.mes_atual = "Novembro / 2026"
         self.media_pedida = 2.0
-        self.avancado_aberto = False
         self.dados = {m: {"viagens": [], "diesel": []} for m in MESES}
         self._inputs = []
         self._carregar_dados()
 
-        tela = self._coluna(padding=[dp(16), dp(40), dp(16), dp(40)],
-                            spacing=dp(14))
-        tela.add_widget(self._texto("Controle de Frete", 20, BRANCO, 36))
-
-        card = self._card(tela, "MÊS DE REFERÊNCIA")
+        raiz = BoxLayout(orientation="vertical", spacing=dp(6),
+                         padding=[dp(10), dp(36), dp(10), dp(8)])
+        raiz.add_widget(self._texto("Controle de Frete", 19, BRANCO, 30))
         self.spinner_mes = Spinner(text=self.mes_atual, values=MESES,
-                                   size_hint_y=None, height=dp(44))
+                                   size_hint_y=None, height=dp(42))
         self.spinner_mes.bind(text=self.ao_mudar_mes)
-        card.add_widget(self.spinner_mes)
+        raiz.add_widget(self.spinner_mes)
 
-        card = self._card(tela, "RESUMO DO MÊS")
+        abas = BoxLayout(spacing=dp(3), size_hint_y=None, height=dp(44))
+        self.paginas, self.botoes_aba = {}, {}
+        for nome in ("Início", "Viagens", "Diesel", "Avançado", "Mais"):
+            b = self._botao(nome, lambda n=nome: self.trocar_aba(n))
+            b.font_size = sp(12)
+            abas.add_widget(b)
+            self.botoes_aba[nome] = b
+            coluna = self._coluna(spacing=dp(12))
+            pagina = ScrollView(do_scroll_x=False)
+            pagina.add_widget(coluna)
+            self.paginas[nome] = (pagina, coluna)
+        raiz.add_widget(abas)
+        self.lbl_aviso = self._texto("", 12, (0.988, 0.647, 0.647, 1), 20)
+        raiz.add_widget(self.lbl_aviso)
+        self.area = BoxLayout()
+        raiz.add_widget(self.area)
+
+        card = self._card(self.paginas["Início"][1], "RESUMO DO MÊS")
         self.lbl_fat_valor = self._linha_resumo(card, "Total Faturado:")
         self.lbl_km_total_valor = self._linha_resumo(card, "KM Total Rodado:")
         self.lbl_km_carr_valor = self._linha_resumo(card, "KM Carregado:")
@@ -55,7 +69,10 @@ class ControleFreteApp(App):
         self.lbl_diesel_valor = self._linha_resumo(card, "Diesel Abastecido:")
         self.lbl_media_valor = self._linha_resumo(card, "Média Geral (KM/L):")
 
-        card = self._card(tela, "NOVA VIAGEM / TRECHO")
+        card.add_widget(self._botao(
+            "Ver Fechamento do Mês", self.abrir_relatorio_mes, VERDE))
+
+        card = self._card(self.paginas["Viagens"][1], "NOVA VIAGEM / TRECHO")
         self.input_rota = self._campo(card, "Rota / Descrição",
                                       "Ex: Sorriso para Paranaguá")
         tipos = BoxLayout(spacing=dp(10), size_hint_y=None, height=dp(42))
@@ -73,11 +90,9 @@ class ControleFreteApp(App):
         self.input_km_ini = self._campo(card, "KM Início", "0", "float")
         self.input_km_fim = self._campo(card, "KM Fim", "0", "float")
         self.input_fat = self._campo(card, "Faturamento (R$)", "0,00", "float")
-        self.lbl_aviso = self._texto("", 12, (0.988, 0.647, 0.647, 1), 22)
-        card.add_widget(self.lbl_aviso)
         card.add_widget(self._botao("Salvar Viagem", self.salvar_viagem))
 
-        card = self._card(tela, "ABASTECIMENTO DE DIESEL")
+        card = self._card(self.paginas["Diesel"][1], "NOVO ABASTECIMENTO")
         self.input_data_diesel = self._campo(
             card, "Data do abastecimento", "dd/mm", filtro_data)
         self.input_posto = self._campo(card, "Nome do posto", "Posto")
@@ -89,27 +104,18 @@ class ControleFreteApp(App):
                                         "Ex: 450,5", "float")
         card.add_widget(self._botao("Adicionar Diesel", self.salvar_diesel))
 
-        self.card_historico = self._card(tela, "HISTÓRICO DE LANÇAMENTOS")
-        self.aba = "viagens"
-        abas = BoxLayout(spacing=dp(8), size_hint_y=None, height=dp(46))
-        abas.add_widget(self._botao(
-            "Viagens", lambda: self.trocar_aba("viagens")))
-        abas.add_widget(self._botao(
-            "Abastecimentos", lambda: self.trocar_aba("diesel"),
-            (0.700, 0.450, 0.050, 1)))
-        self.card_historico.add_widget(abas)
-        self.lbl_aba = self._criar_rotulo("")
-        self.card_historico.add_widget(self.lbl_aba)
-        self.box_historico = self._coluna(spacing=dp(8))
-        self.card_historico.add_widget(self.box_historico)
-        self.card_historico.add_widget(self._botao(
-            "Ver Fechamento do Mês", self.abrir_relatorio_mes, VERDE))
+        card = self._card(self.paginas["Viagens"][1], "VIAGENS LANÇADAS")
+        self.box_viagens = self._coluna(spacing=dp(8))
+        card.add_widget(self.box_viagens)
+        card = self._card(self.paginas["Diesel"][1],
+                          "ABASTECIMENTOS LANÇADOS")
+        self.box_diesel = self._coluna(spacing=dp(8))
+        card.add_widget(self.box_diesel)
+        self.card_mais = self._card(self.paginas["Mais"][1],
+                                    "RELATÓRIO E BACKUP")
 
-        card = self._card(tela, "DESEMPENHO")
-        self.btn_avancado = self._botao("[+] Cálculo Avançado de Desempenho",
-                                        self.alternar_avancado)
-        card.add_widget(self.btn_avancado)
-        self.corpo = self._coluna(spacing=dp(6))
+        self.corpo = self._card(self.paginas["Avançado"][1],
+                                "CÁLCULO AVANÇADO DE DESEMPENHO")
         self.input_media_pedida = self._campo(
             self.corpo, "Média Pedida (Base)", "2,0", "float")
         self.input_media_pedida.text = str(self.media_pedida)
@@ -117,10 +123,7 @@ class ControleFreteApp(App):
         self.lbls_av = [self._linha_resumo(self.corpo, r) for r in (
             "% Carregado:", "Média Meta:", "Média Real:",
             "Média Equivalente:", "Situação:")]
-        self.card_avancado = card
-
-        raiz = ScrollView(do_scroll_x=False)
-        raiz.add_widget(tela)
+        self.trocar_aba("Início")
         self.atualizar_tudo()
         return raiz
 
@@ -249,7 +252,6 @@ class ControleFreteApp(App):
         if carga is None or descarga is None:
             self.lbl_aviso.text = "Data inválida. Use dd/mm."
             return
-        self.aba = "viagens"
         self.dados[self.mes_atual]["viagens"].append({
             "data_carga": carga, "data_descarga": descarga,
             "rota": rota,
@@ -273,7 +275,6 @@ class ControleFreteApp(App):
         if data is None:
             self.lbl_aviso.text = "Data inválida. Use dd/mm."
             return
-        self.aba = "diesel"
         self.dados[self.mes_atual]["diesel"].append({
             "litros": litros, "data": data,
             "posto": self.input_posto.text.strip(),
@@ -289,18 +290,13 @@ class ControleFreteApp(App):
         self.dados[self.mes_atual][categoria].pop(idx)
         self.atualizar_tudo()
 
-    def alternar_avancado(self):
-        self.avancado_aberto = not self.avancado_aberto
-        if self.avancado_aberto:
-            self.card_avancado.add_widget(self.corpo)
-        else:
-            self.card_avancado.remove_widget(self.corpo)
-        sinal = "-" if self.avancado_aberto else "+"
-        self.btn_avancado.text = f"[{sinal}] Cálculo Avançado de Desempenho"
-
-    def trocar_aba(self, aba):
-        self.aba = aba
-        self._construir_historico(self.dados[self.mes_atual])
+    def trocar_aba(self, nome):
+        self.lbl_aviso.text = ""
+        self.area.clear_widgets()
+        self.area.add_widget(self.paginas[nome][0])
+        for n, b in self.botoes_aba.items():
+            b.background_color = (VERDE if n == nome
+                                  else (0.200, 0.255, 0.333, 1))
 
     # ---------- Cálculos ----------
     def _calcular_metricas_mes(self, mes):
@@ -366,9 +362,12 @@ class ControleFreteApp(App):
         popup.open()
 
     def _construir_historico(self, mes):
-        self.box_historico.clear_widgets()
-        self.box_historico.add_widget(self._texto(
-            "Nenhum lançamento neste mês.", 13, BRANCO, 30))
+        for caixa, chave in ((self.box_viagens, "viagens"),
+                             (self.box_diesel, "diesel")):
+            caixa.clear_widgets()
+            if not mes[chave]:
+                caixa.add_widget(self._texto(
+                    "Nenhum lançamento neste mês.", 13, BRANCO, 30))
 
 
 """Melhorias do Controle de Frete. Fica na mesma pasta do main.py."""
@@ -539,16 +538,7 @@ def iniciar(Base):
         def build(self):
             raiz = super().build()
 
-            # Lista com rolagem própria (2 lançamentos à vista)
-            card = self.card_historico
-            posicao = card.children.index(self.box_historico)
-            card.remove_widget(self.box_historico)
-            rolagem = ScrollView(do_scroll_x=False, size_hint_y=None,
-                                 height=dp(240), bar_width=dp(5),
-                                 scroll_type=["bars", "content"])
-            rolagem.add_widget(self.box_historico)
-            card.add_widget(rolagem, index=posicao)
-
+            card = self.card_mais
             card.add_widget(botao("Gerar PDF do mês", AZUL, self.gerar_pdf))
             card.add_widget(botao("Enviar backup (WhatsApp)", CINZA,
                                   self.enviar_backup))
@@ -571,7 +561,7 @@ def iniciar(Base):
             self.lbl_diesel_valor.text = f"{dinheiro(m['total_litros'])} L"
 
         # ---------- Lista ----------
-        def _linha(self, texto, cor, editar, excluir):
+        def _linha(self, caixa, texto, cor, editar, excluir):
             linha = BoxLayout(orientation="vertical", spacing=dp(4),
                               size_hint_y=None, height=dp(112))
             info = Label(text=texto, font_size=sp(12), color=cor,
@@ -582,39 +572,34 @@ def iniciar(Base):
             botoes.add_widget(botao("Excluir", VERMELHO, excluir))
             linha.add_widget(info)
             linha.add_widget(botoes)
-            self.box_historico.add_widget(linha)
+            caixa.add_widget(linha)
 
         def _construir_historico(self, mes_data):
+            super()._construir_historico(mes_data)
             viagens, diesel = mes_data["viagens"], mes_data["diesel"]
-            vendo = "viagens" if self.aba == "viagens" else "abastecimentos"
-            total = len(viagens if self.aba == "viagens" else diesel)
-            self.lbl_aba.text = f"Mostrando: {vendo} ({total})"
-            self.box_historico.clear_widgets()
-            if not total:
-                return super()._construir_historico(mes_data)
-            if self.aba == "viagens":
-                for i, v in enumerate(viagens):
-                    dist = max(0.0, float(v.get("km_fim", 0))
-                               - float(v.get("km_inicio", 0)))
-                    self._linha(
-                        f"{v.get('rota', '')}\n"
-                        f"Carga: {v.get('data_carga') or '-'}  "
-                        f"Descarga: {v.get('data_descarga') or '-'}\n"
-                        f"{v.get('tipo', '')} | {km(dist)} km | "
-                        f"R$ {dinheiro(float(v.get('faturamento', 0)))}",
-                        (0.560, 0.820, 0.980, 1),
-                        lambda i=i: self.iniciar_edicao(i),
-                        lambda i=i: self.excluir_item("viagens", i))
-            else:
-                for i, d in enumerate(diesel):
-                    cheio = {True: "Completo", False: "Parcial"}.get(
-                        d.get("completo"), "-")
-                    self._linha(
-                        f"{d.get('data') or '-'}  {d.get('posto', '')}\n"
-                        f"{dinheiro(float(d.get('litros', 0)))} L | {cheio}",
-                        (0.961, 0.620, 0.043, 1),
-                        lambda i=i: self.editar_diesel(i),
-                        lambda i=i: self.excluir_item("diesel", i))
+            for i, v in enumerate(viagens):
+                dist = max(0.0, float(v.get("km_fim", 0))
+                           - float(v.get("km_inicio", 0)))
+                self._linha(
+                    self.box_viagens,
+                    f"{v.get('rota', '')}\n"
+                    f"Carga: {v.get('data_carga') or '-'}  "
+                    f"Descarga: {v.get('data_descarga') or '-'}\n"
+                    f"{v.get('tipo', '')} | {km(dist)} km | "
+                    f"R$ {dinheiro(float(v.get('faturamento', 0)))}",
+                    (0.560, 0.820, 0.980, 1),
+                    lambda i=i: self.iniciar_edicao(i),
+                    lambda i=i: self.excluir_item("viagens", i))
+            for i, d in enumerate(diesel):
+                cheio = {True: "Completo", False: "Parcial"}.get(
+                    d.get("completo"), "-")
+                self._linha(
+                    self.box_diesel,
+                    f"{d.get('data') or '-'}  {d.get('posto', '')}\n"
+                    f"{dinheiro(float(d.get('litros', 0)))} L | {cheio}",
+                    (0.961, 0.620, 0.043, 1),
+                    lambda i=i: self.editar_diesel(i),
+                    lambda i=i: self.excluir_item("diesel", i))
 
         # ---------- Tela de editar ----------
         def _tela_editar(self, titulo, campos, ao_salvar, extra=None):
