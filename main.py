@@ -550,7 +550,8 @@ def iniciar(Base):
             card.add_widget(rolagem, index=posicao)
 
             card.add_widget(botao("Gerar PDF do mês", AZUL, self.gerar_pdf))
-            card.add_widget(botao("Copiar backup", CINZA, self.copiar_backup))
+            card.add_widget(botao("Enviar backup (WhatsApp)", CINZA,
+                                  self.enviar_backup))
             card.add_widget(botao("Restaurar backup copiado", CINZA,
                                   self.pedir_restauracao))
             return raiz
@@ -629,7 +630,10 @@ def iniciar(Base):
                 entradas.append(c)
             aviso = self._criar_rotulo("")
             caixa.add_widget(aviso)
-            tela = Popup(title=titulo, content=rolagem, size_hint=(0.94, 0.94),
+            # ocupa só o alto da tela, acima do teclado, sem empurrar nada
+            Window.softinput_mode = ""
+            tela = Popup(title=titulo, content=rolagem,
+                         pos_hint={"top": 0.96}, size_hint=(0.96, 0.52),
                          auto_dismiss=False)
 
             def fechar(*_):
@@ -637,6 +641,7 @@ def iniciar(Base):
                 for c in entradas:
                     self._inputs.remove(c)
                 tela.dismiss()
+                Window.softinput_mode = "pan"
 
             def salvar():
                 erro = ao_salvar([c.text.strip() for c in entradas])
@@ -797,10 +802,36 @@ def iniciar(Base):
             with os.fdopen(pfd.detachFd(), "wb") as destino:
                 destino.write(conteudo)
 
-        def copiar_backup(self):
+        def enviar_backup(self):
             with open(self._caminho_arquivo_dados(), encoding="utf-8") as arq:
-                Clipboard.copy(arq.read())
-            self._avisar("Backup copiado. Cole no seu WhatsApp.")
+                texto = json.dumps(json.load(arq), ensure_ascii=False,
+                                   separators=(",", ":"))
+            if platform != "android":
+                Clipboard.copy(texto)
+                return
+            try:
+                from jnius import autoclass, cast
+                Intent = autoclass("android.content.Intent")
+                String = autoclass("java.lang.String")
+                intent = Intent(Intent.ACTION_SEND)
+                intent.setType("text/plain")
+                intent.putExtra(Intent.EXTRA_TEXT,
+                                cast("java.lang.CharSequence", String(texto)))
+                escolha = Intent.createChooser(
+                    intent, cast("java.lang.CharSequence",
+                                 String("Enviar backup")))
+                autoclass("org.kivy.android.PythonActivity"
+                          ).mActivity.startActivity(escolha)
+            except Exception as e:
+                self._avisar(f"Não consegui enviar:\n{e}")
+
+        def _ler_area_transferencia(self):
+            if platform != "android":
+                return Clipboard.paste()
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            clip = activity.getSystemService("clipboard").getPrimaryClip()
+            return str(clip.getItemAt(0).coerceToText(activity).toString())
 
         def _avisar(self, texto, acao=None, titulo="Backup"):
             caixa = BoxLayout(orientation="vertical", spacing=dp(10),
@@ -821,7 +852,7 @@ def iniciar(Base):
 
         def pedir_restauracao(self):
             try:
-                novo = json.loads(Clipboard.paste())
+                novo = json.loads(self._ler_area_transferencia())
                 assert isinstance(novo["meses"], dict)
             except Exception:
                 self._avisar("Copie antes o texto completo do backup.")
