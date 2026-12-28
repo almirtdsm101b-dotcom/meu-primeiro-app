@@ -69,8 +69,6 @@ class ControleFreteApp(App):
         self.lbl_diesel_valor = self._linha_resumo(card, "Diesel Abastecido:")
         self.lbl_media_valor = self._linha_resumo(card, "Média Geral (KM/L):")
 
-        card.add_widget(self._botao(
-            "Ver Fechamento do Mês", self.abrir_relatorio_mes, VERDE))
 
         card = self._card(self.paginas["Viagens"][1], "NOVA VIAGEM / TRECHO")
         self.input_rota = self._campo(card, "Rota / Descrição",
@@ -241,8 +239,11 @@ class ControleFreteApp(App):
         rota = self.input_rota.text.strip()
         ini = ler_numero(self.input_km_ini.text)
         fim = ler_numero(self.input_km_fim.text)
+        aberta = not self.input_km_fim.text.strip()
+        if aberta:
+            fim = ini
         if not rota or ini is None or fim is None:
-            self.lbl_aviso.text = "Preencha a Rota, KM Início e KM Fim."
+            self.lbl_aviso.text = "Preencha a Rota e o KM Início."
             return
         if fim < ini:
             self.lbl_aviso.text = "KM Fim menor que KM Início."
@@ -337,29 +338,22 @@ class ControleFreteApp(App):
         for lbl, texto in zip(self.lbls_av, valores):
             lbl.text = texto
         self._construir_historico(mes)
+        self._sugerir_km()
         self._salvar_dados()
 
-    def abrir_relatorio_mes(self):
-        m = self._calcular_metricas_mes(self.dados[self.mes_atual])
-        texto = (
-            f"Total Faturado: R$ {dinheiro(m['fat_total'])}\n"
-            f"KM Total: {km(m['km_total'])} km\n"
-            f"KM Carregado: {km(m['km_carr'])} km "
-            f"({dinheiro(m['porc_carr'], 1)}%)\n"
-            f"KM Vazio: {km(m['km_vazio'])} km\n"
-            f"Diesel: {dinheiro(m['total_litros'])} L\n"
-            f"Média Real: {dinheiro(m['media_real'])} KM/L\n"
-            f"Média Meta: {dinheiro(m['media_meta'])} KM/L\n"
-            f"Média Equivalente: {dinheiro(m['media_equiv'])} KM/L\n"
-            f"Situação: {m['status_texto']}")
-        caixa = BoxLayout(orientation="vertical", padding=dp(16))
-        lbl = Label(text=texto, valign="middle")
-        lbl.bind(size=lbl.setter("text_size"))
-        caixa.add_widget(lbl)
-        popup = Popup(title=f"Fechamento - {self.mes_atual}", content=caixa,
-                      size_hint=(0.9, 0.72))
-        caixa.add_widget(self._botao("Fechar", popup.dismiss))
-        popup.open()
+    def _sugerir_km(self):
+        """KM Início = KM Fim da última viagem (do mês ou anteriores)."""
+        sugestao = ""
+        for nome in reversed(MESES[:MESES.index(self.mes_atual) + 1]):
+            viagens = self.dados[nome]["viagens"]
+            if viagens:
+                if not aberta(viagens[-1]):
+                    sugestao = km(viagens[-1]["km_fim"])
+                break
+        # não apaga o que foi digitado à mão
+        if self.input_km_ini.text in ("", getattr(self, "_km_sugerido", "")):
+            self.input_km_ini.text = sugestao
+        self._km_sugerido = sugestao
 
     def _construir_historico(self, mes):
         for caixa, chave in ((self.box_viagens, "viagens"),
@@ -422,6 +416,11 @@ def botao(texto, cor, acao):
                height=dp(44), background_normal="", background_color=cor)
     b.bind(on_release=lambda *_: acao())
     return b
+
+
+def aberta(viagem):
+    """Viagem sem KM final (ou final igual ao inicial)."""
+    return float(viagem.get("km_fim", 0)) <= float(viagem.get("km_inicio", 0))
 
 
 def filtro_data(texto, from_undo):
@@ -522,8 +521,10 @@ def linhas_relatorio(mes_nome, dados, m):
             (f"Carga: {v.get('data_carga') or '-'}    "
              f"Descarga: {v.get('data_descarga') or '-'}    "
              f"{v.get('tipo', '')}", False),
-            (f"KM {km(v.get('km_inicio', 0))} a {km(v.get('km_fim', 0))} "
-             f"= {km(dist)} km    Valor: R$ "
+            ((f"KM {km(v.get('km_inicio', 0))} - EM ABERTO" if aberta(v)
+              else f"KM {km(v.get('km_inicio', 0))} a "
+                   f"{km(v.get('km_fim', 0))} = {km(dist)} km")
+             + f"    Valor: R$ "
              f"{dinheiro(float(v.get('faturamento', 0)))}", False),
             ("", False)]
     return linhas
@@ -561,14 +562,15 @@ def iniciar(Base):
             self.lbl_diesel_valor.text = f"{dinheiro(m['total_litros'])} L"
 
         # ---------- Lista ----------
-        def _linha(self, caixa, texto, cor, editar, excluir):
+        def _linha(self, caixa, texto, cor, editar, excluir,
+                   nome="Editar"):
             linha = BoxLayout(orientation="vertical", spacing=dp(4),
                               size_hint_y=None, height=dp(112))
             info = Label(text=texto, font_size=sp(12), color=cor,
                          halign="left", valign="middle", shorten=False)
             info.bind(size=info.setter("text_size"))
             botoes = BoxLayout(spacing=dp(8), size_hint_y=None, height=dp(44))
-            botoes.add_widget(botao("Editar", AZUL, editar))
+            botoes.add_widget(botao(nome, AZUL, editar))
             botoes.add_widget(botao("Excluir", VERMELHO, excluir))
             linha.add_widget(info)
             linha.add_widget(botoes)
@@ -585,11 +587,13 @@ def iniciar(Base):
                     f"{v.get('rota', '')}\n"
                     f"Carga: {v.get('data_carga') or '-'}  "
                     f"Descarga: {v.get('data_descarga') or '-'}\n"
-                    f"{v.get('tipo', '')} | {km(dist)} km | "
+                    f"{v.get('tipo', '')} | "
+                    f"{'EM ABERTO' if aberta(v) else km(dist) + ' km'} | "
                     f"R$ {dinheiro(float(v.get('faturamento', 0)))}",
                     (0.560, 0.820, 0.980, 1),
                     lambda i=i: self.iniciar_edicao(i),
-                    lambda i=i: self.excluir_item("viagens", i))
+                    lambda i=i: self.excluir_item("viagens", i),
+                    "Finalizar" if aberta(v) else "Editar")
             for i, d in enumerate(diesel):
                 cheio = {True: "Completo", False: "Parcial"}.get(
                     d.get("completo"), "-")
@@ -645,7 +649,7 @@ def iniciar(Base):
         def iniciar_edicao(self, idx):
             v = self.dados[self.mes_atual]["viagens"][idx]
             antes = [v.get("rota", ""), km(v.get("km_inicio", 0)),
-                     km(v.get("km_fim", 0)),
+                     "" if aberta(v) else km(v.get("km_fim", 0)),
                      dinheiro(float(v.get("faturamento", 0))),
                      v.get("data_carga", ""), v.get("data_descarga", "")]
             chaves = ["rota", "km_inicio", "km_fim", "faturamento",
@@ -657,7 +661,9 @@ def iniciar(Base):
                 for chave, velho, novo in zip(chaves, antes, novos):
                     if novo == velho:
                         continue
-                    if chave.startswith("data_"):
+                    if chave == "km_fim" and not novo:
+                        valor = item["km_inicio"]
+                    elif chave.startswith("data_"):
                         valor = ler_data(novo, self.mes_atual)
                     elif chave == "rota":
                         valor = novo or None
@@ -666,6 +672,8 @@ def iniciar(Base):
                     if valor is None:
                         return "Confira os campos."
                     item[chave] = valor
+                if aberta(v) and not novos[2]:
+                    item["km_fim"] = item["km_inicio"]
                 if item["km_fim"] < item["km_inicio"]:
                     return "KM Fim menor que KM Início."
                 v.update(item)
