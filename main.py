@@ -71,7 +71,12 @@ class ControleFreteApp(App):
         self.lbl_media_valor = self._linha_resumo(card, "Média Geral (KM/L):")
 
 
-        card = self._card(self.paginas["Viagens"][1], "NOVA VIAGEM / TRECHO")
+        # o formulário abre numa tela própria, acima do teclado
+        self.paginas["Viagens"][1].add_widget(
+            self._botao("+ Nova viagem", lambda: self.abrir_formulario(
+                self.form_viagem, "Nova viagem")))
+        self.form_viagem = self._coluna()
+        card = self._card(self.form_viagem, "NOVA VIAGEM / TRECHO")
         self.input_rota = self._campo(card, "Rota / Descrição",
                                       "Ex: Sorriso para Paranaguá")
         tipos = BoxLayout(spacing=dp(10), size_hint_y=None, height=dp(42))
@@ -89,9 +94,14 @@ class ControleFreteApp(App):
         self.input_km_ini = self._campo(card, "KM Início", "0", "float")
         self.input_km_fim = self._campo(card, "KM Fim", "0", "float")
         self.input_fat = self._campo(card, "Faturamento (R$)", "0,00", "float")
-        card.add_widget(self._botao("Salvar Viagem", self.salvar_viagem))
+        self._rodape_form(card, "Salvar Viagem",
+                          self.salvar_viagem, "viagens")
 
-        card = self._card(self.paginas["Diesel"][1], "NOVO ABASTECIMENTO")
+        self.paginas["Diesel"][1].add_widget(self._botao(
+            "+ Novo abastecimento", lambda: self.abrir_formulario(
+                self.form_diesel, "Novo abastecimento")))
+        self.form_diesel = self._coluna()
+        card = self._card(self.form_diesel, "NOVO ABASTECIMENTO")
         self.input_data_diesel = self._campo(
             card, "Data do abastecimento", "dd/mm", filtro_data)
         self.input_posto = self._campo(card, "Nome do posto", "Posto")
@@ -101,17 +111,22 @@ class ControleFreteApp(App):
         card.add_widget(self.btn_completo)
         self.input_diesel = self._campo(card, "Litros Abastecidos",
                                         "Ex: 450,5", "float")
-        card.add_widget(self._botao("Adicionar Diesel", self.salvar_diesel))
+        self._rodape_form(card, "Adicionar Diesel",
+                          self.salvar_diesel, "diesel")
 
         bordo = self.paginas["Bordo"][1]
-        card = self._card(bordo, "COMPUTADOR DE BORDO - DIA")
+        bordo.add_widget(self._botao(
+            "+ Lançar dia", lambda: self.abrir_formulario(
+                self.form_bordo, "Computador de bordo")))
+        self.form_bordo = self._coluna()
+        card = self._card(self.form_bordo, "COMPUTADOR DE BORDO - DIA")
         self.input_data_bordo = self._campo(
             card, "Data (vazio = hoje)", "hoje", filtro_data)
         self.input_km_bordo = self._campo(
             card, "KM rodados no dia", "0", "float")
         self.input_litros_bordo = self._campo(
             card, "Litros gastos no dia", "0,0", "float")
-        card.add_widget(self._botao("Salvar dia", self.salvar_bordo))
+        self._rodape_form(card, "Salvar dia", self.salvar_bordo, "bordo")
 
         card = self._card(bordo, "BORDO x BOMBA NO MÊS")
         self.lbls_bordo = [self._linha_resumo(card, nome) for nome in (
@@ -134,8 +149,14 @@ class ControleFreteApp(App):
 
         self.corpo = self._card(self.paginas["Avanç."][1],
                                 "CÁLCULO AVANÇADO DE DESEMPENHO")
+        self.corpo.add_widget(self._botao(
+            "Alterar média pedida", lambda: self.abrir_formulario(
+                self.form_media, "Média pedida")))
+        self.form_media = self._coluna(spacing=dp(8), padding=dp(10))
         self.input_media_pedida = self._campo(
-            self.corpo, "Média Pedida (Base)", "2,0", "float")
+            self.form_media, "Média Pedida (Base)", "2,0", "float")
+        self.form_media.add_widget(self._botao(
+            "Pronto", lambda: self.popup_form.dismiss()))
         self.input_media_pedida.text = str(self.media_pedida)
         self.input_media_pedida.bind(text=self.ao_alterar_media)
         self.lbls_av = [self._linha_resumo(self.corpo, r) for r in (
@@ -255,6 +276,46 @@ class ControleFreteApp(App):
         if valor is not None and valor >= 0:
             self.media_pedida = valor
             self.atualizar_tudo()
+
+    # ---------- Telas de lançamento ----------
+    def _rodape_form(self, card, texto, salvar, chave):
+        aviso = self._texto("", 12, (0.988, 0.647, 0.647, 1), 20)
+        card.add_widget(aviso)
+        card.add_widget(self._botao(
+            texto, lambda: self._salvar_form(salvar, aviso, chave)))
+        card.add_widget(self._botao(
+            "Cancelar", lambda: self.popup_form.dismiss(),
+            (0.200, 0.255, 0.333, 1)))
+
+    def abrir_formulario(self, form, titulo):
+        rolagem = ScrollView(do_scroll_x=False)
+        rolagem.add_widget(form)
+        # ocupa só o alto da tela, sem o teclado empurrar nada
+        Window.softinput_mode = ""
+        self.popup_form = Popup(
+            title=f"{titulo} - {self.mes_atual}", content=rolagem,
+            pos_hint={"top": 0.96}, size_hint=(0.96, 0.52),
+            auto_dismiss=False)
+
+        def ao_fechar(*_):
+            self._soltar_todos_inputs()
+            rolagem.remove_widget(form)
+            Window.softinput_mode = "pan"
+
+        self.popup_form.bind(on_dismiss=ao_fechar)
+        self.popup_form.open()
+
+    def _salvar_form(self, salvar, aviso, chave):
+        # mostra os avisos dentro da própria tela
+        aviso.text = ""
+        aviso_geral, self.lbl_aviso = self.lbl_aviso, aviso
+        antes = len(self.dados[self.mes_atual][chave])
+        try:
+            salvar()
+        finally:
+            self.lbl_aviso = aviso_geral
+        if len(self.dados[self.mes_atual][chave]) > antes:
+            self.popup_form.dismiss()
 
     def salvar_viagem(self):
         rota = self.input_rota.text.strip()
