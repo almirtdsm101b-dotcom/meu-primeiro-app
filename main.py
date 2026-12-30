@@ -16,11 +16,18 @@ from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
 from kivy.uix.togglebutton import ToggleButton
 
-MESES = [f"{m} / 2026" for m in
-         "Agosto Setembro Outubro Novembro Dezembro".split()]
-MESES += [f"{m} / 2027" for m in
-          ("Janeiro Fevereiro Março Abril Maio Junho Julho Agosto "
-           "Setembro Outubro Novembro Dezembro").split()]
+NOMES = ("Janeiro Fevereiro Março Abril Maio Junho Julho Agosto "
+         "Setembro Outubro Novembro Dezembro").split()
+# começa em agosto de 2026 e vai até dezembro de 2060
+MESES = [f"{nome} / {ano}" for ano in range(2026, 2061) for nome in NOMES
+         if ano > 2026 or NOMES.index(nome) >= 7]
+
+
+def mes_de_hoje():
+    hoje = date.today()
+    nome = f"{NOMES[hoje.month - 1]} / {hoje.year}"
+    return nome if nome in MESES else MESES[0]
+
 
 BRANCO = (0.945, 0.953, 0.961, 1)
 VERDE = (0.063, 0.725, 0.506, 1)
@@ -30,17 +37,19 @@ class ControleFreteApp(App):
     def build(self):
         Window.clearcolor = (0.043, 0.051, 0.067, 1)
         Window.softinput_mode = "pan"
-        self.mes_atual = "Novembro / 2026"
+        self.mes_atual = mes_de_hoje()
         self.media_pedida = 2.0
         self.dados = {m: {"viagens": [], "diesel": [], "bordo": []}
                       for m in MESES}
         self._inputs = []
         self._carregar_dados()
+        # sempre abre no mês de hoje
+        self.mes_atual = self.mes_hoje = mes_de_hoje()
 
         raiz = BoxLayout(orientation="vertical", spacing=dp(6),
                          padding=[dp(10), dp(36), dp(10), dp(8)])
         raiz.add_widget(self._texto("Controle de Frete", 19, BRANCO, 30))
-        self.spinner_mes = Spinner(text=self.mes_atual, values=MESES,
+        self.spinner_mes = Spinner(text=self.mes_atual, values=self._meses_visiveis(),
                                    size_hint_y=None, height=dp(42))
         self.spinner_mes.bind(text=self.ao_mudar_mes)
         raiz.add_widget(self.spinner_mes)
@@ -230,6 +239,19 @@ class ControleFreteApp(App):
 
     def on_resume(self):
         self._soltar_todos_inputs()
+        # virou o mês com o app aberto
+        if self.mes_hoje != mes_de_hoje():
+            self.mes_hoje = mes_de_hoje()
+            self.spinner_mes.values = self._meses_visiveis()
+            self.spinner_mes.text = self.mes_hoje
+
+    def _meses_visiveis(self):
+        """Até o mês que vem (ou o último com lançamento), novos primeiro."""
+        ultimo = MESES.index(mes_de_hoje()) + 1
+        for i, nome in enumerate(MESES):
+            if any(self.dados[nome].values()):
+                ultimo = max(ultimo, i)
+        return MESES[:ultimo + 1][::-1]
 
     # ---------- Dados ----------
     def _caminho_arquivo_dados(self):
@@ -260,7 +282,8 @@ class ControleFreteApp(App):
             with open(caminho + ".tmp", "w", encoding="utf-8") as arq:
                 json.dump({"mes_atual": self.mes_atual,
                            "media_pedida": self.media_pedida,
-                           "meses": self.dados},
+                           "meses": {m: d for m, d in self.dados.items()
+                                     if any(d.values())}},
                           arq, ensure_ascii=False, indent=2)
             os.replace(caminho + ".tmp", caminho)
         except Exception as e:
